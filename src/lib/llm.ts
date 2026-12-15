@@ -125,102 +125,118 @@ export async function generateIsometricIcon(params: {
     ? `Current icon: "${previousIcon.name}"\nCurrent spec: ${JSON.stringify(previousIcon.objects)}\n\nUser request: ${prompt}\n\nIf the user asks to modify the current icon, update its objects accordingly. If the user asks for a completely new subject, create a fresh icon spec.`
     : `Create an isometric icon for: ${prompt}`;
 
-  if (model.provider === 'gemini') {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model.id
-    )}:generateContent`;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
-    const parts: Array<
-      | { text: string }
-      | { inline_data: { mime_type: string; data: string } }
-    > = [];
+  try {
+    if (model.provider === 'gemini') {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model.id
+      )}:generateContent`;
 
-    if (referenceImage) {
-      parts.push({
-        inline_data: {
-          mime_type: referenceImage.mimeType,
-          data: referenceImage.base64,
+      const parts: Array<
+        | { text: string }
+        | { inline_data: { mime_type: string; data: string } }
+      > = [];
+
+      if (referenceImage) {
+        parts.push({
+          inline_data: {
+            mime_type: referenceImage.mimeType,
+            data: referenceImage.base64,
+          },
+        });
+      }
+      parts.push({ text: userMessage });
+
+      const res = await fetch(url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': trimmedKey,
         },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.6,
+            responseMimeType: 'application/json',
+          },
+        }),
       });
-    }
-    parts.push({ text: userMessage });
 
-    const res = await fetch(url, {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error?.message || `Gemini API error (${res.status})`);
+      }
+
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        throw new Error('Empty response from Gemini API.');
+      }
+      return extractJson(text);
+    }
+
+    const endpoint =
+      model.provider === 'openrouter'
+        ? 'https://openrouter.ai/api/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions';
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${trimmedKey}`,
+    };
+    if (model.provider === 'openrouter') {
+      headers['HTTP-Referer'] = window.location.origin;
+      headers['X-Title'] = 'Isometric Icon Maker';
+    }
+
+    const userContent = referenceImage
+      ? [
+          { type: 'text', text: userMessage },
+          {
+            type: 'image_url',
+            image_url: {
+              url: `data:${referenceImage.mimeType};base64,${referenceImage.base64}`,
+            },
+          },
+        ]
+      : userMessage;
+
+    const res = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': trimmedKey,
-      },
+      signal: controller.signal,
+      headers,
       body: JSON.stringify({
-        system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.6,
-          responseMimeType: 'application/json',
-        },
+        model: model.id,
+        temperature: 0.6,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userContent },
+        ],
       }),
     });
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data?.error?.message || `Gemini API error (${res.status})`);
+      throw new Error(data?.error?.message || `API error (${res.status})`);
     }
 
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const text = data?.choices?.[0]?.message?.content;
     if (!text) {
-      throw new Error('Empty response from Gemini API.');
+      throw new Error('Empty response from API.');
     }
     return extractJson(text);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error(
+        'Request timed out after 45s. The model may be busy — try again or switch model.'
+      );
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
   }
-
-  const endpoint =
-    model.provider === 'openrouter'
-      ? 'https://openrouter.ai/api/v1/chat/completions'
-      : 'https://api.openai.com/v1/chat/completions';
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${trimmedKey}`,
-  };
-  if (model.provider === 'openrouter') {
-    headers['HTTP-Referer'] = window.location.origin;
-    headers['X-Title'] = 'Isometric Icon Maker';
-  }
-
-  const userContent = referenceImage
-    ? [
-        { type: 'text', text: userMessage },
-        {
-          type: 'image_url',
-          image_url: {
-            url: `data:${referenceImage.mimeType};base64,${referenceImage.base64}`,
-          },
-        },
-      ]
-    : userMessage;
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: model.id,
-      temperature: 0.6,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: userContent },
-      ],
-    }),
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error?.message || `API error (${res.status})`);
-  }
-
-  const text = data?.choices?.[0]?.message?.content;
-  if (!text) {
-    throw new Error('Empty response from API.');
-  }
-  return extractJson(text);
 }

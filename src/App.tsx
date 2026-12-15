@@ -103,14 +103,14 @@ export default function App() {
   // Smooth ongoing progress bar while waiting for the API response
   useEffect(() => {
     if (!isGenerating) return;
-    setProgress(12);
+    setProgress(8);
     const interval = window.setInterval(() => {
       setProgress((prev) => {
-        if (prev >= 92) return prev;
-        const step = prev < 45 ? 7 : prev < 75 ? 4 : 2;
-        return Math.min(92, prev + step);
+        if (prev >= 98) return prev;
+        const step = prev < 45 ? 5 : prev < 80 ? 2 : 1;
+        return Math.min(98, prev + step);
       });
-    }, 320);
+    }, 550);
     return () => window.clearInterval(interval);
   }, [isGenerating]);
 

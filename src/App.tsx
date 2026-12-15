@@ -345,7 +345,9 @@ export default function App() {
   );
 
   return (
-    <main className="page">
+    <>
+      <div className="bg-hills" aria-hidden="true" />
+      <main className="page">
       <section className="top-section">
         <div className="hero-group">
           <div className="title-group">
@@ -687,6 +689,7 @@ export default function App() {
         </div>
       </section>
     </main>
+    </>
   );
 }
 
